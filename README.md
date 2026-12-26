@@ -5,7 +5,7 @@ colorFrom: blue
 colorTo: purple
 sdk: gradio
 python_version: "3.12"
-sdk_version: 4.31.0
+sdk_version: 6.14.0
 app_file: app.py
 pinned: false
 license: mit
@@ -15,27 +15,27 @@ tags:
   - computer-vision
   - gradio
   - turkish
-short_description: "YOLOv8m ile 5 araç sınıfını tespit edin"
+short_description: "YOLOv8m ile araçları ve yayaları tespit edin"
 ---
 
 # 🚗 YOLOv8 Gerçek Zamanlı Nesne Tespiti
 
-Özel eğitilmiş **YOLOv8m** modeliyle 5 araç sınıfını tespit eden Gradio uygulaması.
+Özel eğitilmiş **YOLOv8m** modeliyle araçları ve yayaları tespit eden Gradio uygulaması.
 
 ## Tespit Edilen Sınıflar
 
 | Sınıf | Renk |
 |-------|------|
 | 🔵 araba | Mavi |
-| 🟠 motorsiklet | Turuncu |
-| 🔴 kamyon | Kırmızı |
+| 🟠 motosiklet | Turuncu |
+| ⚪ kamyon | Beyaz |
 | 🟢 otobüs | Yeşil |
-| 🟣 bisiklet | Mor |
+| 🟣 yaya | Mor |
 
 ## Özellikler
 
 - **Görüntü Tespiti** — JPG/PNG/WEBP yükle, anında sonuç al
-- **Video Tespiti** — MP4/AVI/MOV (max 30 sn), işlenmiş video indir
+- **Video Tespiti** — MP4/AVI/MOV (max 60 sn), işlenmiş video indir
 - Ayarlanabilir güven eşiği (0.1 – 0.9)
 - Sınıf bazlı renkli bounding box
 - Tespit özet tablosu (sınıf, sayı, ortalama güven)

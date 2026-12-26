@@ -2,7 +2,7 @@
 YOLOv8 Gerçek Zamanlı Nesne Tespiti - Gradio Uygulaması
 ========================================================
 Bu uygulama, özel eğitilmiş YOLOv8m modeliyle araç tespiti yapar.
-Tespit edilen sınıflar: araba, motorsiklet, kamyon, otobüs, bisiklet
+Tespit edilen sınıflar: araba, motosiklet, kamyon, otobüs, yaya
 
 Hugging Face Spaces (CPU tier) üzerinde çalışacak şekilde optimize edilmiştir.
 """
@@ -17,6 +17,7 @@ import tempfile
 import os
 import time
 from collections import defaultdict
+from html import escape
 from huggingface_hub import hf_hub_download
 
 # ─────────────────────────────────────────────
@@ -25,20 +26,27 @@ from huggingface_hub import hf_hub_download
 HF_REPO_ID    = "enesboz9/yolov8m-arac-tespiti"
 MODEL_FILE    = "best.pt"
 MAP50_SKORU   = "90.6"
-GITHUB_LINK   = "https://github.com/KULLANICI/REPO"
-MAX_VIDEO_SN  = 30   # Maksimum video süresi (saniye)
+GITHUB_LINK   = "https://github.com/enesboz-9/YOLO"
+MAX_VIDEO_SN  = 60   # Maksimum video süresi (saniye)
+VARSAYILAN_KUTU_KALINLIGI = 2
+VARSAYILAN_VIDEO_ANALIZ_BOYUTU = 960
 FRAME_ATLAMA  = 2    # Video işlemede her kaçıncı frame işlensin (1 = hepsi)
 
 # ─────────────────────────────────────────────
 # SINIF TANIMLAMALARI
 # ─────────────────────────────────────────────
 SINIFLAR = {
-    0: {"ad": "araba",       "renk": (59,  130, 246)},  # mavi
-    1: {"ad": "motorsiklet", "renk": (249, 115,  22)},  # turuncu
-    2: {"ad": "kamyon",      "renk": (239,  68,  68)},  # kırmızı
-    3: {"ad": "otobüs",      "renk": ( 34, 197,  94)},  # yeşil
-    4: {"ad": "bisiklet",    "renk": (168,  85, 247)},  # mor
+    "car": {"ad": "araba", "renk": (59, 130, 246)},
+    "motorbike": {"ad": "motosiklet", "renk": (249, 115, 22)},
+    "truck": {"ad": "kamyon", "renk": (248, 250, 252)},
+    "bus": {"ad": "otobüs", "renk": (34, 197, 94)},
+    "person": {"ad": "yaya", "renk": (168, 85, 247)},
 }
+
+
+def sinif_bilgisi(sonuc, sinif_id):
+    model_etiketi = sonuc.names[sinif_id]
+    return SINIFLAR.get(model_etiketi, {"ad": model_etiketi, "renk": (255, 255, 255)})
 
 # ─────────────────────────────────────────────
 # MODEL YÜKLEME (global, tek seferlik)
@@ -70,7 +78,13 @@ modeli_yukle()
 # YARDIMCI FONKSİYONLAR
 # ─────────────────────────────────────────────
 
-def kutu_ciz(goruntu_np: np.ndarray, tespitler) -> np.ndarray:
+def kutu_ciz(
+    goruntu_np: np.ndarray,
+    tespitler,
+    kutu_kalinligi: int = VARSAYILAN_KUTU_KALINLIGI,
+    *,
+    video_gostergeleri: bool = False,
+) -> np.ndarray:
     """
     NumPy görüntüsü üzerine renkli bounding box ve etiket çizer.
 
@@ -82,30 +96,43 @@ def kutu_ciz(goruntu_np: np.ndarray, tespitler) -> np.ndarray:
         Çizilmiş BGR NumPy dizisi
     """
     cizim = goruntu_np.copy()
+    kalinlik = int(kutu_kalinligi)
+    video_olcegi = max(1.0, cizim.shape[1] / 520) if video_gostergeleri else 1.0
+    yazi_olcegi = 0.6 * video_olcegi
+    yazi_kalinligi = max(1, round(video_olcegi))
 
     for kutu in tespitler[0].boxes:
         sinif_id  = int(kutu.cls[0])
         guven     = float(kutu.conf[0])
         x1, y1, x2, y2 = map(int, kutu.xyxy[0])
 
-        sinif_bilgi = SINIFLAR.get(sinif_id, {"ad": str(sinif_id), "renk": (255, 255, 255)})
+        sinif_bilgi = sinif_bilgisi(tespitler[0], sinif_id)
         renk  = sinif_bilgi["renk"]         # (R, G, B)
         bgr   = (renk[2], renk[1], renk[0]) # OpenCV → BGR
         etiket = f"{sinif_bilgi['ad']}  {guven:.0%}"
 
         # Kutu çiz
-        kalinlik = max(2, int((x2 - x1) / 150))
+        cv2.rectangle(cizim, (x1, y1), (x2, y2), (20, 20, 20), kalinlik + 4)
         cv2.rectangle(cizim, (x1, y1), (x2, y2), bgr, kalinlik)
 
-        # Etiket arka planı
-        (genislik, yukseklik), _ = cv2.getTextSize(etiket, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
-        etiket_y = max(y1 - 10, yukseklik + 6)
-        cv2.rectangle(cizim, (x1, etiket_y - yukseklik - 6),
-                      (x1 + genislik + 6, etiket_y + 2), bgr, -1)
+        if video_gostergeleri and max(x2 - x1, y2 - y1) < 28 * video_olcegi:
+            merkez = ((x1 + x2) // 2, (y1 + y2) // 2)
+            yaricap = round(18 * video_olcegi)
+            cv2.circle(cizim, merkez, yaricap, (20, 20, 20), kalinlik + 4, cv2.LINE_AA)
+            cv2.circle(cizim, merkez, yaricap, bgr, kalinlik, cv2.LINE_AA)
 
-        # Etiket metni
+        # Etiket arka planı
+        (genislik, yukseklik), _ = cv2.getTextSize(etiket, cv2.FONT_HERSHEY_SIMPLEX, yazi_olcegi, yazi_kalinligi)
+        etiket_y = max(y1 - 10, yukseklik + 6)
+        etiket_sol_ust = (x1, etiket_y - yukseklik - 6)
+        etiket_sag_alt = (x1 + genislik + 6, etiket_y + 2)
+        cv2.rectangle(cizim, etiket_sol_ust, etiket_sag_alt, (20, 20, 20), 4)
+        cv2.rectangle(cizim, etiket_sol_ust, etiket_sag_alt, bgr, -1)
+
+        # Açık etiket zeminlerinde koyu yazı kullan.
+        metin_rengi = (20, 20, 20) if sinif_bilgi["ad"] == "kamyon" else (255, 255, 255)
         cv2.putText(cizim, etiket, (x1 + 3, etiket_y - 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+                    cv2.FONT_HERSHEY_SIMPLEX, yazi_olcegi, metin_rengi, yazi_kalinligi, cv2.LINE_AA)
 
     return cizim
 
@@ -121,7 +148,7 @@ def tespit_tablosu_olustur(tespitler) -> pd.DataFrame:
     for kutu in tespitler[0].boxes:
         sinif_id = int(kutu.cls[0])
         guven    = float(kutu.conf[0])
-        ad       = SINIFLAR.get(sinif_id, {"ad": str(sinif_id)})["ad"]
+        ad       = sinif_bilgisi(tespitler[0], sinif_id)["ad"]
         sayac[ad].append(guven)
 
     satirlar = []
@@ -141,7 +168,7 @@ def tespit_tablosu_olustur(tespitler) -> pd.DataFrame:
 # SEKME 1 — GÖRÜNTÜ TESPİTİ
 # ─────────────────────────────────────────────
 
-def goruntu_tespiti(goruntu: np.ndarray, confidence: float):
+def goruntu_tespiti(goruntu: np.ndarray, confidence: float, kutu_kalinligi: int = VARSAYILAN_KUTU_KALINLIGI):
     """
     Yüklenen görüntü üzerinde nesne tespiti yapar.
 
@@ -170,7 +197,7 @@ def goruntu_tespiti(goruntu: np.ndarray, confidence: float):
     tespit_sayisi = len(tespitler[0].boxes)
 
     # Kutu çizimi
-    sonuc_bgr = kutu_ciz(bgr, tespitler)
+    sonuc_bgr = kutu_ciz(bgr, tespitler, kutu_kalinligi)
     sonuc_rgb = cv2.cvtColor(sonuc_bgr, cv2.COLOR_BGR2RGB)
     sonuc_pil = Image.fromarray(sonuc_rgb)
 
@@ -190,7 +217,33 @@ def goruntu_tespiti(goruntu: np.ndarray, confidence: float):
 # SEKME 2 — VİDEO TESPİTİ
 # ─────────────────────────────────────────────
 
-def video_isle(video_yolu: str, confidence: float, frame_atla: bool):
+def video_durumunu_ciz(frame: np.ndarray, tespit_sayisi: int | None) -> None:
+    metin = "Kare atlandi" if tespit_sayisi is None else f"Tespit: {tespit_sayisi}"
+    yukseklik, genislik = frame.shape[:2]
+    olcek = max(0.45, genislik / 440)
+    kalinlik = max(1, round(olcek * 2))
+    bosluk = max(4, round(8 * olcek))
+    ust = max(bosluk, round(yukseklik * 0.08))
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (metin_genisligi, metin_yuksekligi), taban = cv2.getTextSize(metin, font, olcek, kalinlik)
+    cv2.rectangle(
+        frame,
+        (bosluk, ust),
+        (metin_genisligi + 3 * bosluk, ust + metin_yuksekligi + taban + 2 * bosluk),
+        (20, 20, 20),
+        -1,
+    )
+    cv2.putText(frame, metin, (2 * bosluk, ust + bosluk + metin_yuksekligi),
+                font, olcek, (255, 255, 255), kalinlik, cv2.LINE_AA)
+
+
+def video_isle(
+    video_yolu: str,
+    confidence: float,
+    frame_atla: bool,
+    kutu_kalinligi: int = VARSAYILAN_KUTU_KALINLIGI,
+    analiz_boyutu: int = VARSAYILAN_VIDEO_ANALIZ_BOYUTU,
+):
     """
     Verilen video dosyasını frame frame işler, üzerine tespit kutuları çizer.
 
@@ -238,8 +291,9 @@ def video_isle(video_yolu: str, confidence: float, frame_atla: bool):
 
     atlama_adimi = FRAME_ATLAMA if frame_atla else 1
     toplam_tespit = 0
+    analiz_edilen_kare = 0
+    tespitli_kare = 0
     islenen_frame = 0
-    onceki_frame  = None  # Atlanan frame için önceki sonucu tekrar yaz
     baslangic     = time.time()
 
     while True:
@@ -248,14 +302,17 @@ def video_isle(video_yolu: str, confidence: float, frame_atla: bool):
             break
 
         if islenen_frame % atlama_adimi == 0:
-            tespitler    = model(frame, conf=confidence, verbose=False)
-            sonuc_frame  = kutu_ciz(frame, tespitler)
-            toplam_tespit += len(tespitler[0].boxes)
-            onceki_frame  = sonuc_frame
+            tespitler = model(frame, conf=confidence, imgsz=int(analiz_boyutu), verbose=False)
+            kare_tespiti = len(tespitler[0].boxes)
+            analiz_edilen_kare += 1
+            tespitli_kare += int(kare_tespiti > 0)
+            toplam_tespit += kare_tespiti
+            sonuc_frame = kutu_ciz(frame, tespitler, kutu_kalinligi, video_gostergeleri=True)
         else:
-            # Atlanan frame: önceki işlenmiş frame'i kullan
-            sonuc_frame = onceki_frame if onceki_frame is not None else frame
+            kare_tespiti = None
+            sonuc_frame = frame
 
+        video_durumunu_ciz(sonuc_frame, kare_tespiti)
         writer.write(sonuc_frame)
         islenen_frame += 1
 
@@ -266,8 +323,9 @@ def video_isle(video_yolu: str, confidence: float, frame_atla: bool):
     durum = (
         f"✅ Video işlendi! "
         f"⏱️ Süre: {sure_toplam:.1f}s | "
-        f"🎬 Frame: {islenen_frame} | "
-        f"📦 Toplam tespit: {toplam_tespit}"
+        f"🎬 Analiz edilen kare: {analiz_edilen_kare}/{islenen_frame} | "
+        f"Tespit görülen kare: {tespitli_kare}/{analiz_edilen_kare} | "
+        f"📦 Kareler boyunca toplam tespit: {toplam_tespit}"
     )
     return cikti_yolu, durum
 
@@ -284,16 +342,17 @@ OZEL_CSS = """
 .durum-kutu { padding: 10px; border-radius: 8px; background: #f0fdf4; }
 """
 
+SINIF_RENK_ANAHTARI = " &nbsp; ".join(
+    f'<span style="color:rgb{bilgi["renk"]}">■ {escape(bilgi["ad"])}</span>'
+    for bilgi in SINIFLAR.values()
+)
+
 ACIKLAMA_METNI = f"""
 <div class="baslik"><h2>🚗 YOLOv8 Araç Tespit Sistemi</h2></div>
 <div class="aciklama">
-Özel eğitilmiş <b>YOLOv8m</b> modeliyle 5 araç sınıfını gerçek zamanlı tespit eder.<br>
+Özel eğitilmiş <b>YOLOv8m</b> modeliyle araçları ve yayaları gerçek zamanlı tespit eder.<br>
 <b>Sınıflar:</b> 
-<span style='color:#3b82f6'>■ araba</span> &nbsp;
-<span style='color:#f97316'>■ motorsiklet</span> &nbsp;
-<span style='color:#ef4444'>■ kamyon</span> &nbsp;
-<span style='color:#22c55e'>■ otobüs</span> &nbsp;
-<span style='color:#a855f7'>■ bisiklet</span>
+{SINIF_RENK_ANAHTARI}
 </div>
 """
 
@@ -309,7 +368,7 @@ FOOTER_METNI = f"""
 ORNEK_GORSELLER = []
 # Örnek: ORNEK_GORSELLER = [["examples/araba.jpg", 0.4], ["examples/kamyon.jpg", 0.5]]
 
-with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
+with gr.Blocks(title="YOLOv8 Araç Tespiti") as demo:
 
     gr.HTML(ACIKLAMA_METNI)
 
@@ -329,6 +388,10 @@ with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
                         label="Güven Eşiği (Confidence Threshold)",
                         info="Düşük değer → daha fazla tespit (daha fazla yanlış pozitif riski)",
                     )
+                    kutu_kalinligi_g = gr.Slider(
+                        minimum=1, maximum=10, value=VARSAYILAN_KUTU_KALINLIGI, step=1,
+                        label="Kutu çizgi kalınlığı (piksel)",
+                    )
                     tespit_btn = gr.Button("🔍 Tespit Et", variant="primary")
 
                 with gr.Column(scale=1):
@@ -341,7 +404,7 @@ with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
 
             tespit_btn.click(
                 fn=goruntu_tespiti,
-                inputs=[goruntu_girdi, conf_slider_g],
+                inputs=[goruntu_girdi, conf_slider_g, kutu_kalinligi_g],
                 outputs=[goruntu_cikti, tablo_cikti, durum_goruntu],
             )
 
@@ -360,12 +423,23 @@ with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
                         label=f"Video Yükle (MP4 / AVI / MOV — max {MAX_VIDEO_SN} sn)",
                     )
                     conf_slider_v = gr.Slider(
-                        minimum=0.1, maximum=0.9, value=0.4, step=0.05,
+                        minimum=0.1, maximum=0.9, value=0.25, step=0.05,
                         label="Güven Eşiği (Confidence Threshold)",
                     )
+                    kutu_kalinligi_v = gr.Slider(
+                        minimum=1, maximum=10, value=VARSAYILAN_KUTU_KALINLIGI, step=1,
+                        label="Kutu çizgi kalınlığı (piksel)",
+                    )
+                    video_analiz_boyutu = gr.Dropdown(
+                        choices=[("Standart · 640", 640), ("Uzak araçlar · 960", 960),
+                                 ("Küçük nesneler · 1280", 1280)],
+                        value=VARSAYILAN_VIDEO_ANALIZ_BOYUTU,
+                        label="Analiz çözünürlüğü",
+                        info="Yüksek çözünürlük küçük nesneler için daha fazla ayrıntı kullanır ve daha uzun sürer.",
+                    )
                     frame_atla_chk = gr.Checkbox(
-                        label="⚡ Hızlı Mod (her 2. frame — CPU için önerilir)",
-                        value=True,
+                        label="⚡ Hızlı Mod (iki karede bir tespit)",
+                        value=False,
                     )
                     video_btn = gr.Button("▶️ Videoyu İşle", variant="primary")
                     gr.Markdown(
@@ -379,7 +453,7 @@ with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
 
             video_btn.click(
                 fn=video_isle,
-                inputs=[video_girdi, conf_slider_v, frame_atla_chk],
+                inputs=[video_girdi, conf_slider_v, frame_atla_chk, kutu_kalinligi_v, video_analiz_boyutu],
                 outputs=[video_cikti, durum_video],
             )
 
@@ -389,4 +463,4 @@ with gr.Blocks(css=OZEL_CSS, title="YOLOv8 Araç Tespiti") as demo:
 # BAŞLATMA
 # ─────────────────────────────────────────────
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(css=OZEL_CSS)
