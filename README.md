@@ -4,6 +4,7 @@ emoji: 🚗
 colorFrom: blue
 colorTo: purple
 sdk: gradio
+python_version: "3.12"
 sdk_version: 4.31.0
 app_file: app.py
 pinned: false
