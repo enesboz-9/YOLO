@@ -14,7 +14,7 @@ tags:
   - computer-vision
   - gradio
   - turkish
-short_description: YOLOv8m ile gerçek zamanlı araç tespiti (araba, kamyon, otobüs…)
+short_description: "YOLOv8m ile 5 araç sınıfını tespit edin"
 ---
 
 # 🚗 YOLOv8 Gerçek Zamanlı Nesne Tespiti
